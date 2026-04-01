@@ -1,0 +1,14 @@
+{
+  "name": "live-streaming-app",
+  "version": "1.0.0",
+  "description": "Windows Live Audio & Video Streaming with Agora",
+  "main": "index.html",
+  "scripts": {
+    "dev": "vercel dev",
+    "build": "echo 'Static site - no build needed'",
+    "start": "vercel dev"
+  },
+  "keywords": ["live-streaming", "video-call", "agora", "webrtc"],
+  "author": "Your Name",
+  "license": "MIT"
+}

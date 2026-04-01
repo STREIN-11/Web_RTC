@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Windows Live Streaming</title>
+  <script src="https://download.agora.io/sdk/release/AgoraRTC_N.js"></script>
+  <style>
+    body { font-family: Arial; text-align: center; margin: 0; padding: 0; }
+    .video-container {
+      position: relative;
+      display: inline-block;
+      margin: 5px;
+    }
+    .video-stream {
+      width: 300px;
+      height: 200px;
+      background: black;
+      border: 2px solid #ccc;
+      border-radius: 8px;
+    }
+    .fullscreen-btn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: rgba(0,0,0,0.7);
+      color: white;
+      border: none;
+      padding: 8px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .fullscreen-btn:hover {
+      background: rgba(0,0,0,0.9);
+    }
+    .controls {
+      margin: 20px;
+    }
+    button {
+      padding: 10px 20px;
+      margin: 5px;
+      font-size: 16px;
+      border: none;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    #startStreamBtn {
+      background: #4CAF50;
+      color: white;
+    }
+    #stopStreamBtn {
+      background: #f44336;
+      color: white;
+    }
+    #joinBtn {
+      background: #2196F3;
+      color: white;
+    }
+    #toggleCameraBtn {
+      background: #FF9800;
+      color: white;
+    }
+    #toggleMicBtn {
+      background: #9C27B0;
+      color: white;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .status {
+      margin: 10px;
+      padding: 10px;
+      border-radius: 5px;
+    }
+    .streaming {
+      background: #d4edda;
+      color: #155724;
+    }
+    .stopped {
+      background: #f8d7da;
+      color: #721c24;
+    }
+    #allVideos {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+      margin: 20px;
+      max-width: 100%;
+    }
+  </style>
+</head>
+
+<body>
+  <h2>Windows Live Audio & Video Streaming</h2>
+  
+  <div class="controls">
+    <button id="startStreamBtn">🎥 Start Live Stream</button>
+    <button id="stopStreamBtn" disabled>⏹️ Stop Stream</button>
+    <button id="joinBtn">📞 Join Call</button>
+    <button id="toggleCameraBtn" disabled>📹 Camera Off</button>
+    <button id="toggleMicBtn" disabled>🎤 Mic Off</button>
+  </div>
+  
+  <div id="status" class="status stopped">Ready to stream</div>
+  
+  <div id="allVideos"></div>
+
+<script>
+const APP_ID = "34540610f5e041da8bb37395ab201b07";
+const TOKEN = null;
+const CHANNEL = "windows-stream";
+
+let client;
+let localVideoTrack;
+let localAudioTrack;
+let isStreaming = false;
+let isCameraOn = false;
+let isMicOn = false;
+let remoteUsers = {};
+
+document.getElementById("startStreamBtn").onclick = startLiveStream;
+document.getElementById("stopStreamBtn").onclick = stopLiveStream;
+document.getElementById("joinBtn").onclick = join;
+document.getElementById("toggleCameraBtn").onclick = toggleCamera;
+document.getElementById("toggleMicBtn").onclick = toggleMic;
+
+async function startLiveStream() {
+  if (isStreaming) return;
+  
+  try {
+    updateStatus("Starting live stream...", "streaming");
+    document.getElementById("startStreamBtn").disabled = true;
+    document.getElementById("joinBtn").disabled = true;
+    
+    client = AgoraRTC.createClient({ mode: "p2p", codec: "vp8" });
+    client.on("user-published", handleRemoteUser);
+    client.on("user-unpublished", handleRemoteUserLeft);
+    client.on("user-left", (user) => {
+      delete remoteUsers[user.uid];
+      const container = document.getElementById(`container-${user.uid}`);
+      if (container) container.remove();
+    });
+    await client.join(APP_ID, CHANNEL, TOKEN, null);
+    
+    try {
+      localVideoTrack = await AgoraRTC.createCameraVideoTrack({ encoderConfig: "4k" });
+      createLocalVideoContainer();
+      localVideoTrack.play("local");
+      isCameraOn = true;
+      document.getElementById("toggleCameraBtn").innerHTML = "📹 Camera On";
+    } catch (videoErr) {
+      console.warn("Camera not available:", videoErr);
+    }
+    
+    try {
+      localAudioTrack = await AgoraRTC.createMicrophoneAudioTrack({ echoCancellation: true, noiseSuppression: true });
+      isMicOn = true;
+      document.getElementById("toggleMicBtn").innerHTML = "🎤 Mic On";
+    } catch (audioErr) {
+      console.warn("Microphone not available:", audioErr);
+    }
+    
+    const tracksToPublish = [];
+    if (localVideoTrack) tracksToPublish.push(localVideoTrack);
+    if (localAudioTrack) tracksToPublish.push(localAudioTrack);
+    if (tracksToPublish.length > 0) await client.publish(tracksToPublish);
+    
+    isStreaming = true;
+    document.getElementById("stopStreamBtn").disabled = false;
+    document.getElementById("toggleCameraBtn").disabled = false;
+    document.getElementById("toggleMicBtn").disabled = false;
+    updateStatus("🔴 Live streaming active", "streaming");
+  } catch (err) {
+    console.error("Stream start error:", err);
+    updateStatus(`Error: ${err.message}`, "stopped");
+    document.getElementById("startStreamBtn").disabled = false;
+    document.getElementById("joinBtn").disabled = false;
+  }
+}
+
+async function stopLiveStream() {
+  if (!isStreaming) return;
+  
+  try {
+    updateStatus("Stopping stream...", "stopped");
+    if (localVideoTrack) { localVideoTrack.stop(); localVideoTrack.close(); }
+    if (localAudioTrack) { localAudioTrack.stop(); localAudioTrack.close(); }
+    if (client) await client.leave();
+    document.getElementById("allVideos").innerHTML = "";
+    
+    remoteUsers = {};
+    isStreaming = false;
+    isCameraOn = false;
+    isMicOn = false;
+    document.getElementById("startStreamBtn").disabled = false;
+    document.getElementById("stopStreamBtn").disabled = true;
+    document.getElementById("joinBtn").disabled = false;
+    document.getElementById("toggleCameraBtn").disabled = true;
+    document.getElementById("toggleMicBtn").disabled = true;
+    document.getElementById("toggleCameraBtn").innerHTML = "📹 Camera Off";
+    document.getElementById("toggleMicBtn").innerHTML = "🎤 Mic Off";
+    updateStatus("Stream stopped", "stopped");
+  } catch (err) {
+    console.error("Stream stop error:", err);
+    updateStatus(`Stop error: ${err.message}`, "stopped");
+  }
+}
+
+async function toggleCamera() {
+  if (!isStreaming) return;
+  
+  try {
+    if (isCameraOn && localVideoTrack) {
+      await client.unpublish(localVideoTrack);
+      localVideoTrack.stop();
+      localVideoTrack.close();
+      localVideoTrack = null;
+      document.getElementById("local").innerHTML = "";
+      document.getElementById("toggleCameraBtn").innerHTML = "📹 Camera Off";
+      isCameraOn = false;
+    } else {
+      localVideoTrack = await AgoraRTC.createCameraVideoTrack({ encoderConfig: "4k" });
+      if (!document.getElementById("local-container")) createLocalVideoContainer();
+      localVideoTrack.play("local");
+      await client.publish(localVideoTrack);
+      document.getElementById("toggleCameraBtn").innerHTML = "📹 Camera On";
+      isCameraOn = true;
+    }
+  } catch (err) {
+    console.error("Camera toggle error:", err);
+    updateStatus(`Camera error: ${err.message}`, "stopped");
+  }
+}
+
+async function toggleMic() {
+  if (!isStreaming) return;
+  
+  try {
+    if (isMicOn && localAudioTrack) {
+      await client.unpublish(localAudioTrack);
+      localAudioTrack.stop();
+      localAudioTrack.close();
+      localAudioTrack = null;
+      document.getElementById("toggleMicBtn").innerHTML = "🎤 Mic Off";
+      isMicOn = false;
+    } else {
+      localAudioTrack = await AgoraRTC.createMicrophoneAudioTrack({ echoCancellation: true, noiseSuppression: true });
+      await client.publish(localAudioTrack);
+      document.getElementById("toggleMicBtn").innerHTML = "🎤 Mic On";
+      isMicOn = true;
+    }
+  } catch (err) {
+    console.error("Mic toggle error:", err);
+    updateStatus(`Mic error: ${err.message}`, "stopped");
+  }
+}
+
+function createLocalVideoContainer() {
+  const allVideos = document.getElementById("allVideos");
+  const container = document.createElement("div");
+  container.className = "video-container";
+  container.id = "local-container";
+  const videoDiv = document.createElement("div");
+  videoDiv.id = "local";
+  videoDiv.className = "video-stream";
+  const fullscreenBtn = document.createElement("button");
+  fullscreenBtn.className = "fullscreen-btn";
+  fullscreenBtn.innerHTML = "⛶";
+  fullscreenBtn.onclick = () => toggleFullscreen("local");
+  container.appendChild(videoDiv);
+  container.appendChild(fullscreenBtn);
+  allVideos.appendChild(container);
+}
+
+async function handleRemoteUser(user, mediaType) {
+  await client.subscribe(user, mediaType);
+  if (mediaType === "video") {
+    if (!document.getElementById(`container-${user.uid}`)) {
+      createRemoteVideoContainer(user);
+    }
+    user.videoTrack.play(`remote-${user.uid}`);
+    remoteUsers[user.uid] = user;
+  }
+  if (mediaType === "audio") user.audioTrack.play();
+}
+
+function createRemoteVideoContainer(user) {
+  const allVideos = document.getElementById("allVideos");
+  const container = document.createElement("div");
+  container.className = "video-container";
+  container.id = `container-${user.uid}`;
+  const videoDiv = document.createElement("div");
+  videoDiv.id = `remote-${user.uid}`;
+  videoDiv.className = "video-stream";
+  const fullscreenBtn = document.createElement("button");
+  fullscreenBtn.className = "fullscreen-btn";
+  fullscreenBtn.innerHTML = "⛶";
+  fullscreenBtn.onclick = () => toggleFullscreen(`remote-${user.uid}`);
+  container.appendChild(videoDiv);
+  container.appendChild(fullscreenBtn);
+  allVideos.appendChild(container);
+}
+
+function handleRemoteUserLeft(user, mediaType) {
+  if (mediaType === "video") {
+    const videoDiv = document.getElementById(`remote-${user.uid}`);
+    if (videoDiv) videoDiv.innerHTML = "";
+  }
+}
+
+function updateStatus(message, type) {
+  const statusEl = document.getElementById("status");
+  statusEl.textContent = message;
+  statusEl.className = `status ${type}`;
+}
+
+function toggleFullscreen(videoId) {
+  const element = document.getElementById(videoId);
+  if (!document.fullscreenElement) element.requestFullscreen();
+  else document.exitFullscreen();
+}
+
+async function join() {
+  if (isStreaming) {
+    updateStatus("Already streaming", "streaming");
+    return;
+  }
+  
+  document.getElementById("joinBtn").disabled = true;
+  document.getElementById("startStreamBtn").disabled = true;
+
+  try {
+    updateStatus("Joining call...", "streaming");
+    client = AgoraRTC.createClient({ mode: "p2p", codec: "vp8" });
+    client.on("user-published", handleRemoteUser);
+    client.on("user-unpublished", handleRemoteUserLeft);
+    client.on("user-left", (user) => {
+      delete remoteUsers[user.uid];
+      const container = document.getElementById(`container-${user.uid}`);
+      if (container) container.remove();
+    });
+    await client.join(APP_ID, CHANNEL, TOKEN, null);
+
+    try {
+      localVideoTrack = await AgoraRTC.createCameraVideoTrack({ encoderConfig: "4k" });
+      createLocalVideoContainer();
+      localVideoTrack.play("local");
+      isCameraOn = true;
+      document.getElementById("toggleCameraBtn").innerHTML = "📹 Camera On";
+    } catch (videoErr) {
+      console.warn("Camera not available:", videoErr);
+    }
+    
+    try {
+      localAudioTrack = await AgoraRTC.createMicrophoneAudioTrack();
+      isMicOn = true;
+      document.getElementById("toggleMicBtn").innerHTML = "🎤 Mic On";
+    } catch (audioErr) {
+      console.warn("Microphone not available:", audioErr);
+    }
+
+    const tracksToPublish = [];
+    if (localVideoTrack) tracksToPublish.push(localVideoTrack);
+    if (localAudioTrack) tracksToPublish.push(localAudioTrack);
+    if (tracksToPublish.length > 0) await client.publish(tracksToPublish);
+    
+    isStreaming = true;
+    document.getElementById("stopStreamBtn").disabled = false;
+    document.getElementById("toggleCameraBtn").disabled = false;
+    document.getElementById("toggleMicBtn").disabled = false;
+    updateStatus("📞 Connected to call", "streaming");
+  } catch (err) {
+    console.error(err);
+    updateStatus(`Error: ${err.message}`, "stopped");
+    document.getElementById("joinBtn").disabled = false;
+    document.getElementById("startStreamBtn").disabled = false;
+  }
+}
+</script>
+</body>
+</html>
